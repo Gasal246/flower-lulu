@@ -47,31 +47,162 @@ const introEndAt =
     ...introTimings.map((timing) => timing.delay + timing.animationDuration),
   ) + 400;
 
-export default function FlowerExperience() {
+function drawImageCover(canvas, image) {
+  if (!canvas || !image) {
+    return;
+  }
+
+  const rect = canvas.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const width = Math.max(1, Math.floor(rect.width * dpr));
+  const height = Math.max(1, Math.floor(rect.height * dpr));
+
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+
+  const context = canvas.getContext("2d");
+  if (!context) {
+    return;
+  }
+
+  const scale = Math.max(width / image.naturalWidth, height / image.naturalHeight);
+  const drawWidth = image.naturalWidth * scale;
+  const drawHeight = image.naturalHeight * scale;
+  const drawX = (width - drawWidth) / 2;
+  const drawY = (height - drawHeight) / 2;
+
+  context.clearRect(0, 0, width, height);
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = "high";
+  context.drawImage(image, drawX, drawY, drawWidth, drawHeight);
+}
+
+async function preloadImage(src) {
+  const image = new Image();
+  image.decoding = "async";
+  image.src = src;
+
+  await new Promise((resolve) => {
+    image.onload = resolve;
+    image.onerror = resolve;
+  });
+
+  if (image.naturalWidth > 0 && "decode" in image) {
+    try {
+      await image.decode();
+    } catch {
+      // The image is already usable after onload; decode is only a bonus.
+    }
+  }
+
+  return image.naturalWidth > 0 ? image : null;
+}
+
+export default function FlowerExperience({ flowerFrames }) {
   const [introDone, setIntroDone] = useState(false);
   const [introVisibleCounts, setIntroVisibleCounts] = useState([0, 0]);
-  const [selectedFlower, setSelectedFlower] = useState(null);
-  const [flowerFrames, setFlowerFrames] = useState({
-    rose: [],
-    edelweiss: [],
-  });
+  const [chosenFlower, setChosenFlower] = useState(null);
+  const [readyFlower, setReadyFlower] = useState(null);
+  const [preloadProgress, setPreloadProgress] = useState(null);
   const [frameIndex, setFrameIndex] = useState(0);
   const [toast, setToast] = useState(null);
   const [showBackToTop, setShowBackToTop] = useState(false);
+  const canvasRef = useRef(null);
+  const loadedImagesRef = useRef({});
+  const frameIndexRef = useRef(0);
+  const preloadTokenRef = useRef(0);
   const toastTimeoutRef = useRef(null);
   const toastZoneRef = useRef("intro");
 
   const frames = useMemo(
-    () => (selectedFlower ? flowerFrames[selectedFlower] || [] : []),
-    [flowerFrames, selectedFlower],
+    () => (readyFlower ? flowerFrames[readyFlower] || [] : []),
+    [flowerFrames, readyFlower],
   );
-  const currentFrame = useMemo(() => frames[frameIndex], [frames, frameIndex]);
 
   const showToast = useCallback((message) => {
     window.clearTimeout(toastTimeoutRef.current);
     setToast({ id: Date.now(), message });
     toastTimeoutRef.current = window.setTimeout(() => setToast(null), 2000);
   }, []);
+
+  const drawFrame = useCallback(
+    (index) => {
+      const images = readyFlower ? loadedImagesRef.current[readyFlower] : null;
+      const image = images?.[index];
+      drawImageCover(canvasRef.current, image);
+    },
+    [readyFlower],
+  );
+
+  const chooseFlower = useCallback(
+    async (flowerId) => {
+      const flowerFramesForChoice = flowerFrames[flowerId] || [];
+      const token = preloadTokenRef.current + 1;
+      preloadTokenRef.current = token;
+
+      setChosenFlower(flowerId);
+      setReadyFlower(null);
+      frameIndexRef.current = 0;
+      setFrameIndex(0);
+      setShowBackToTop(false);
+      toastZoneRef.current = "loading";
+
+      if (loadedImagesRef.current[flowerId]) {
+        setPreloadProgress(null);
+        setReadyFlower(flowerId);
+        return;
+      }
+
+      setPreloadProgress({
+        flowerId,
+        loaded: 0,
+        total: flowerFramesForChoice.length,
+      });
+
+      if (flowerFramesForChoice.length === 0) {
+        setPreloadProgress(null);
+        setReadyFlower(flowerId);
+        return;
+      }
+
+      const images = new Array(flowerFramesForChoice.length);
+      let loadedCount = 0;
+      let nextIndex = 0;
+      const workerCount = Math.min(10, flowerFramesForChoice.length);
+
+      await Promise.all(
+        Array.from({ length: workerCount }, async () => {
+          while (nextIndex < flowerFramesForChoice.length) {
+            const index = nextIndex;
+            nextIndex += 1;
+            const image = await preloadImage(flowerFramesForChoice[index]);
+
+            if (preloadTokenRef.current !== token) {
+              return;
+            }
+
+            images[index] = image;
+            loadedCount += 1;
+            setPreloadProgress({
+              flowerId,
+              loaded: loadedCount,
+              total: flowerFramesForChoice.length,
+            });
+          }
+        }),
+      );
+
+      loadedImagesRef.current[flowerId] = images;
+
+      if (preloadTokenRef.current === token) {
+        setPreloadProgress(null);
+        setReadyFlower(flowerId);
+      }
+    },
+    [flowerFrames],
+  );
 
   useEffect(() => {
     const timer = window.setTimeout(() => setIntroDone(true), introEndAt);
@@ -83,7 +214,7 @@ export default function FlowerExperience() {
   }, []);
 
   useEffect(() => {
-    if (!selectedFlower) {
+    if (!readyFlower) {
       return;
     }
 
@@ -92,9 +223,11 @@ export default function FlowerExperience() {
 
     html.style.scrollBehavior = "auto";
     window.scrollTo(0, 0);
+    frameIndexRef.current = 0;
     setFrameIndex(0);
     setShowBackToTop(false);
     toastZoneRef.current = "start";
+    drawFrame(0);
 
     const restoreFrame = window.requestAnimationFrame(() => {
       html.style.scrollBehavior = previousScrollBehavior;
@@ -108,7 +241,7 @@ export default function FlowerExperience() {
       window.clearTimeout(toastTimer);
       html.style.scrollBehavior = previousScrollBehavior;
     };
-  }, [selectedFlower, showToast]);
+  }, [readyFlower, drawFrame, showToast]);
 
   useEffect(() => {
     let animationFrame = 0;
@@ -144,37 +277,8 @@ export default function FlowerExperience() {
   }, []);
 
   useEffect(() => {
-    let alive = true;
-
-    Promise.all(
-      flowerOptions.map((flower) =>
-        fetch(`/api/frames?flower=${flower.id}`)
-          .then((response) => response.json())
-          .then((data) => [
-            flower.id,
-            Array.isArray(data.frames) ? data.frames : [],
-          ]),
-      ),
-    )
-      .then((entries) => {
-        if (alive) {
-          setFlowerFrames(Object.fromEntries(entries));
-        }
-      })
-      .catch(() => {
-        if (alive) {
-          setFlowerFrames({ rose: [], edelweiss: [] });
-        }
-      });
-
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  useEffect(() => {
     const onScroll = () => {
-      if (!selectedFlower) {
+      if (!readyFlower) {
         setFrameIndex(0);
         setShowBackToTop(false);
         return;
@@ -189,7 +293,10 @@ export default function FlowerExperience() {
         boundedProgress * Math.max(frames.length - 1, 0),
       );
 
-      setFrameIndex(nextIndex);
+      if (nextIndex !== frameIndexRef.current) {
+        frameIndexRef.current = nextIndex;
+        setFrameIndex(nextIndex);
+      }
 
       const nextZone =
         boundedProgress >= 0.985
@@ -208,7 +315,7 @@ export default function FlowerExperience() {
         }
 
         if (nextZone === "end") {
-          showToast("I Love you Babyy 🤗💕💗");
+          showToast("I Love you Babyy \uD83E\uDD17\uD83D\uDC95\uD83D\uDC97");
         }
       }
     };
@@ -221,16 +328,33 @@ export default function FlowerExperience() {
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onScroll);
     };
-  }, [selectedFlower, frames.length, showToast]);
+  }, [readyFlower, frames.length, showToast]);
+
+  useEffect(() => {
+    drawFrame(frameIndex);
+  }, [drawFrame, frameIndex]);
+
+  useEffect(() => {
+    const onResize = () => drawFrame(frameIndex);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [drawFrame, frameIndex]);
 
   const scrollToTop = () => {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
+  const loadingFlowerLabel =
+    flowerOptions.find((flower) => flower.id === preloadProgress?.flowerId)?.label ||
+    "Flower";
+  const loadingPercent = preloadProgress
+    ? Math.round((preloadProgress.loaded / Math.max(preloadProgress.total, 1)) * 100)
+    : 0;
+
   return (
     <main
       className={`experience ${
-        introDone && !selectedFlower ? "experienceChoosing" : ""
+        introDone && !readyFlower ? "experienceChoosing" : ""
       }`}
     >
       <div className="pageVignette" aria-hidden="true" />
@@ -245,7 +369,7 @@ export default function FlowerExperience() {
           preload="auto"
           aria-hidden="true"
         >
-          <source src="/api/backvid" type="video/mp4" />
+          <source src="/flowers/backvid/backvideo.mp4" type="video/mp4" />
         </video>
 
         {introLines.map((line, index) => (
@@ -280,7 +404,7 @@ export default function FlowerExperience() {
 
       <section
         className={`flowerChooser ${
-          introDone && !selectedFlower ? "flowerChooserVisible" : ""
+          introDone && !chosenFlower ? "flowerChooserVisible" : ""
         }`}
         aria-label="Choose a flower"
       >
@@ -296,7 +420,7 @@ export default function FlowerExperience() {
                   className="flowerChoice"
                   type="button"
                   key={flower.id}
-                  onClick={() => setSelectedFlower(flower.id)}
+                  onClick={() => chooseFlower(flower.id)}
                 >
                   {preview ? (
                     <img
@@ -307,7 +431,7 @@ export default function FlowerExperience() {
                     />
                   ) : (
                     <span className="flowerChoiceMissing">
-                      Add JPG frames to flowers/{flower.id}
+                      Add JPG frames to public/flowers/{flower.id}
                     </span>
                   )}
                   <span className="flowerChoiceLabel">{flower.label}</span>
@@ -319,18 +443,36 @@ export default function FlowerExperience() {
       </section>
 
       <section
-        className={`flowerPage ${selectedFlower ? "flowerPageVisible" : ""}`}
+        className={`flowerPreloader ${
+          preloadProgress ? "flowerPreloaderVisible" : ""
+        }`}
+        aria-live="polite"
+        aria-label="Loading flower animation"
       >
+        <div className="preloaderContent">
+          <Rose className="preloaderRose" strokeWidth={1.6} aria-hidden="true" />
+          <p className="preloaderTitle">Growing your {loadingFlowerLabel}</p>
+          <div className="preloaderTrack" aria-hidden="true">
+            <span
+              className="preloaderBar"
+              style={{ width: `${loadingPercent}%` }}
+            />
+          </div>
+          <p className="preloaderPercent">{loadingPercent}%</p>
+        </div>
+      </section>
+
+      <section className={`flowerPage ${readyFlower ? "flowerPageVisible" : ""}`}>
         <div
           className="flowerStage"
-          aria-label={`${selectedFlower || "Flower"} growing while scrolling`}
+          aria-label={`${readyFlower || "Flower"} growing while scrolling`}
         >
-          {currentFrame ? (
-            <img className="flowerFrame" src={currentFrame} alt="" draggable="false" />
+          {frames.length ? (
+            <canvas className="flowerFrame" ref={canvasRef} aria-hidden="true" />
           ) : (
             <div className="flowerPlaceholder">
               <span>Drop JPG frames into</span>
-              <strong>flowers/{selectedFlower || "rose"}</strong>
+              <strong>public/flowers/{readyFlower || "rose"}</strong>
             </div>
           )}
         </div>
@@ -353,8 +495,8 @@ export default function FlowerExperience() {
           ))}
         </div>
 
-        {selectedFlower ? (
-          <div className="loveNote" key={selectedFlower} aria-live="polite">
+        {readyFlower ? (
+          <div className="loveNote" key={readyFlower} aria-live="polite">
             {messageLines.map((line, index) => (
               <p
                 className={`typedLine ${index === 1 ? "typedLineWithCaret" : ""}`}
@@ -362,7 +504,6 @@ export default function FlowerExperience() {
                 style={{
                   "--characters": line.length,
                   animationDelay: `${1.2 + index * 3.8}s`,
-                  fontSize: `18px`,
                 }}
               >
                 {line}

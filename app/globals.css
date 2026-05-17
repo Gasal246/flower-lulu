@@ -279,6 +279,97 @@ select {
   text-shadow: 0 0.8rem 2rem rgba(0, 0, 0, 0.72);
 }
 
+.flowerPreloader {
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  display: grid;
+  min-height: 100vh;
+  min-height: 100dvh;
+  place-items: center;
+  padding: max(1.25rem, env(safe-area-inset-top))
+    max(1.25rem, env(safe-area-inset-right))
+    max(1.25rem, env(safe-area-inset-bottom))
+    max(1.25rem, env(safe-area-inset-left));
+  background:
+    radial-gradient(circle at 50% 36%, rgba(144, 18, 48, 0.22), transparent 30rem),
+    rgba(2, 1, 1, 0.92);
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+  transition:
+    opacity 0.55s ease,
+    visibility 0.55s ease;
+}
+
+.flowerPreloaderVisible {
+  opacity: 1;
+  pointer-events: auto;
+  visibility: visible;
+}
+
+.preloaderContent {
+  display: grid;
+  width: min(28rem, 88vw);
+  place-items: center;
+  gap: 0.85rem;
+  padding: 1.4rem 1.25rem;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 8px;
+  color: #fff;
+  text-align: center;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.05)),
+    rgba(40, 4, 14, 0.28);
+  box-shadow:
+    0 1.6rem 4rem rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+}
+
+.preloaderRose {
+  width: 2.4rem;
+  height: 2.4rem;
+  color: rgba(255, 122, 161, 0.94);
+  filter: drop-shadow(0 0.7rem 1.2rem rgba(255, 84, 132, 0.4));
+  animation: preloaderBloom 1.6s ease-in-out infinite;
+}
+
+.preloaderTitle,
+.preloaderPercent {
+  margin: 0;
+}
+
+.preloaderTitle {
+  font-size: clamp(1.25rem, 5vw, 2rem);
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.preloaderTrack {
+  width: min(18rem, 100%);
+  height: 0.42rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.preloaderBar {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #ff719d, #fff0f5);
+  box-shadow: 0 0 1.4rem rgba(255, 113, 157, 0.45);
+  transition: width 0.2s ease;
+}
+
+.preloaderPercent {
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 1rem;
+  font-weight: 700;
+}
+
 .flowerPage {
   position: relative;
   height: 0;
@@ -325,11 +416,10 @@ select {
   position: absolute;
   inset: 0;
   z-index: 0;
+  display: block;
   width: 100vw;
   height: 100vh;
   height: 100dvh;
-  object-fit: cover;
-  object-position: center center;
   user-select: none;
 }
 
@@ -606,6 +696,12 @@ select {
 
   to {
     max-width: calc(var(--characters) * 1ch);
+  }
+}
+
+@keyframes preloaderBloom {
+  50% {
+    transform: translateY(-0.18rem) scale(1.08);
   }
 }
 
